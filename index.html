@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Козёл с шахой</title>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=PT+Sans:wght@400;700&display=swap" rel="stylesheet">
 <style>
@@ -251,7 +251,7 @@ body{margin:0;background:#0a0705;color:var(--ink);font:16px/1.45 "PT Sans",syste
   <input class="inp" id="nick" maxlength="12" placeholder="Ваше имя" autocomplete="nickname">
   <div class="slot"></div>
   <div class="row" id="onlineBtns"><button class="btn main" id="mkRoom">Создать комнату</button><button class="btn" id="joinBtn">Войти по коду</button></div>
-  <div class="row" id="joinRow" hidden><input class="inp code-in" id="code" maxlength="4" placeholder="КОД" autocapitalize="characters" autocomplete="off"><button class="btn main" id="joinGo">Войти</button></div>
+  <div class="row" id="joinRow" hidden><input class="inp code-in" id="code" maxlength="4" placeholder="КОД" inputmode="numeric" autocapitalize="characters" autocomplete="off"><button class="btn main" id="joinGo">Войти</button></div>
   <div class="lobby" id="lobby" hidden></div>
   <p class="credit" id="netInfo" aria-live="polite">Создайте комнату или войдите по коду друга</p>
   <button class="btn link" data-back>← Назад</button>
@@ -810,19 +810,79 @@ function viewFor(seat){
   score:S.score,taken:S.taken,tricks:S.tricks,stock:S.stock.length,names:NAMES,await:!!S.await&&S.turn===seat,left:S.left||[],
   fresh:[...(S.freshBy&&S.freshBy[seat]||[])],dealAnim:!!S.dealAnim};
 }
-// --- хост ---
-function hostCreate(){
- if(typeof Peer==='undefined'){netInfo('Онлайн здесь недоступен — залейте игру на свой сайт (Netlify).');return}
- const A='ABCDEFGHJKMNPQRSTUVWXYZ23456789';NET.code=Array.from({length:4},()=>A[Math.random()*A.length|0]).join('');
- netInfo('Создаём комнату…');
- const peer=new Peer('kozel-atr-'+NET.code.toLowerCase());NET.peer=peer;
- peer.on('open',()=>{NET.mode='host';NET.lobby=rng(NP).map(i=>i?null:myName());lockOpts(true);lobbyUI();netInfo('')});
- peer.on('error',e=>{if(e.type==='unavailable-id'){peer.destroy();hostCreate()}else netInfo(netErr(e))});
- peer.on('connection',c=>{
-  c.on('data',m=>hostMsg(c,m));
-  c.on('close',()=>hostLeave(c));
+// код комнаты: русские буквы-двойники превращаем в латинские (для старых кодов), лишнее убираем
+const normCode=t=>String(t||'').toUpperCase().replace(/[АВСЕНКМОРТХ]/g,c=>({'А':'A','В':'B','С':'C','Е':'E','Н':'H','К':'K','М':'M','О':'O','Р':'P','Т':'T','Х':'X'})[c]).replace(/[^A-Z0-9]/g,'');
+// ---- связь через сервер сообщений (MQTT): работает с мобильного интернета и из любых сетей ----
+const BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081/mqtt'];
+const subs={};let MQ=null;
+function mqConnect(){
+ if(MQ)return Promise.resolve(MQ);
+ if(typeof mqtt==='undefined')return Promise.reject('nolib');
+ return new Promise((res,rej)=>{
+  let i=0;
+  const tryNext=()=>{
+   if(i>=BROKERS.length){rej('nobroker');return}
+   const c=mqtt.connect(BROKERS[i++],{connectTimeout:7000,reconnectPeriod:2000,clean:true,clientId:'kz_'+Math.random().toString(36).slice(2,12)});
+   let ok=false;const to=setTimeout(()=>{if(!ok){try{c.end(true)}catch(e){};tryNext()}},8000);
+   c.on('connect',()=>{if(ok)return;ok=true;clearTimeout(to);MQ=c;res(c)});
+   c.on('message',(topic,payload)=>{const f=subs[topic];if(!f)return;let m;try{m=JSON.parse(payload.toString())}catch(e){return}f(m)});
+  };
+  tryNext();
  });
 }
+function sub(topic,f){subs[topic]=f;MQ.subscribe(topic,{qos:1})}
+function pub(topic,obj){try{MQ&&MQ.publish(topic,JSON.stringify(obj),{qos:1})}catch(e){}}
+const ROOM=code=>'kozel-atr/v2/'+code;
+const myId='p'+Math.random().toString(36).slice(2,10);
+// --- хост ---
+async function hostCreate(){
+ netInfo('Создаём комнату…');
+ try{await mqConnect()}catch(e){netInfo('Нет связи с игровым сервером. Проверьте интернет и попробуйте ещё раз.');return}
+ NET.code=String(1000+Math.random()*9000|0);NET.base=ROOM(NET.code);NET.byId={};
+ sub(NET.base+'/h',m=>{
+  if(!m||typeof m.from!=='string')return;
+  let c=NET.byId[m.from];
+  if(!c){if(m.t!=='hello')return;c={id:m.from,open:true,last:Date.now(),send:x=>pub(NET.base+'/c/'+m.from,x)};NET.byId[m.from]=c}
+  c.last=Date.now();
+  if(m.t==='ping')return;
+  if(m.t==='bye'){hostGone(c);return}
+  hostMsg(c,m);
+ });
+ NET.mode='host';NET.lobby=rng(NP).map(i=>i?null:myName());lockOpts(true);lobbyUI();netInfo('');
+ clearInterval(NET.hb);NET.hb=setInterval(()=>{
+  const now=Date.now();
+  Object.values(NET.byId).forEach(c=>{if(now-c.last>25000)hostGone(c);else netSend(c,{t:'hb'})});
+ },4000);
+}
+function hostGone(c){if(!c.open)return;c.open=false;delete NET.byId[c.id];hostLeave(c)}
+// --- клиент ---
+async function clientJoin(code){
+ code=normCode(code);if(code.length!==4){netInfo('Введите код из 4 цифр');return}
+ netInfo('Подключаемся…');
+ try{await mqConnect()}catch(e){netInfo('Нет связи с игровым сервером. Проверьте интернет и попробуйте ещё раз.');return}
+ NET.base=ROOM(code);NET.lastHost=Date.now();
+ sub(NET.base+'/c/'+myId,m=>{NET.lastHost=Date.now();if(m.t==='hb')return;clientMsg(m)});
+ NET.host={open:true,send:x=>pub(NET.base+'/h',Object.assign({},x,{from:myId}))};
+ netSend(NET.host,{t:'hello',name:myName()});
+ clearTimeout(NET.jt);NET.jt=setTimeout(()=>{if(NET.mode!=='client')netInfo('Комната не найдена. Проверьте код и что хост не закрыл игру.')},9000);
+ clearInterval(NET.hb);NET.hb=setInterval(()=>{
+  netSend(NET.host,{t:'ping'});
+  if(NET.mode==='client'&&Date.now()-NET.lastHost>30000){clearInterval(NET.hb);NET.mode='lost';
+   show('<div class="res bad"><div class="rt">СВЯЗЬ ПОТЕРЯНА</div><p>Хост вышел из игры или пропал интернет.</p><div class="row"><button class="btn main" data-act="reload">В меню</button></div></div>')}
+ },4000);
+}
+// выйти из комнаты до начала игры
+function netCancel(){
+ if(NET.mode==='off'&&!MQ)return;
+ if(NET.host)netSend(NET.host,{t:'bye'});
+ clearInterval(NET.hb);clearTimeout(NET.jt);
+ try{MQ&&MQ.end(true)}catch(e){}
+ MQ=null;Object.keys(subs).forEach(k=>delete subs[k]);
+ NET.host=null;NET.conns=[];NET.byId={};NET.mode='off';ME=0;lockOpts(false);
+ $('#lobby').hidden=true;$('#onlineBtns').hidden=false;$('#joinRow').hidden=true;netInfo('Создайте комнату или войдите по коду друга');
+}
+try{window.addEventListener('pagehide',()=>{if(NET.host)netSend(NET.host,{t:'bye'})})}catch(e){}
+
 function hostMsg(c,m){
  if(!m||typeof m!=='object')return;
  if(m.t==='hello'){
@@ -872,19 +932,6 @@ function armRemote(p){
 }
 // --- клиент ---
 let CV=null;
-function clientJoin(code){
- if(typeof Peer==='undefined'){netInfo('Онлайн здесь недоступен — откройте игру на своём сайте (Netlify).');return}
- code=String(code||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(code.length!==4){netInfo('Введите код из 4 символов');return}
- netInfo('Подключаемся…');
- const peer=new Peer();NET.peer=peer;
- peer.on('open',()=>{
-  const c=peer.connect('kozel-atr-'+code.toLowerCase(),{reliable:true});NET.host=c;
-  c.on('open',()=>netSend(c,{t:'hello',name:myName()}));
-  c.on('data',clientMsg);
-  c.on('close',()=>{if(NET.mode==='client'){show('<div class="res bad"><div class="rt">СВЯЗЬ ПОТЕРЯНА</div><p>Хост вышел из игры.</p><div class="row"><button class="btn main" data-act="reload">В меню</button></div></div>')}});
- });
- peer.on('error',e=>netInfo(e.type==='peer-unavailable'?'Комната не найдена — проверьте код':netErr(e)));
-}
 function clientMsg(m){
  if(!m||typeof m!=='object')return;
  if(m.t==='deny'){netInfo(m.why);return}
@@ -949,13 +996,6 @@ function setOpts(){
  try{localStorage.setItem('kozel-opts',JSON.stringify({n:NP,l:LVL,s:SPEED}))}catch(e){}
 }
 let optLock=false;function lockOpts(on){optLock=on;document.querySelectorAll('#optN button').forEach(b=>b.disabled=on)}
-// выйти из комнаты до начала игры
-function netCancel(){
- if(NET.mode==='off'&&!NET.peer)return;
- try{NET.peer&&NET.peer.destroy()}catch(e){}
- NET.peer=null;NET.host=null;NET.conns=[];NET.mode='off';ME=0;lockOpts(false);
- $('#lobby').hidden=true;$('#onlineBtns').hidden=false;$('#joinRow').hidden=true;netInfo('Создайте комнату или войдите по коду друга');
-}
 let WL=null;
 function wake(){try{navigator.wakeLock&&navigator.wakeLock.request('screen').then(l=>{WL=l}).catch(()=>{})}catch(e){}}
 function startGame(){wake();if(NET.mode==='off'){NAMES=['Вы',...BOTN.slice(0,NP-1)];HUM=new Set([0])}ac();$('#splash').classList.add('gone');started=true;sfx('round');newGame()}
