@@ -288,7 +288,7 @@ body{margin:0;background:#0a0705;color:var(--ink);font:16px/1.45 "PT Sans",syste
   <li><b>Спас</b> — набрать в раздаче не меньше 41 карточного очка (вдвоём и втроём) или 31 (2 на 2 и 3 на 3).</li>
   <li><b>Штрафные очки получают проигравшие:</b> есть спас → 2; нет спаса → 4; сухой (0 очков, даже если взятки были) → 6. Умножается на ×2, если открылась 6 или туз.</li>
   <li>60 : 60 — ничья: очки никому, следующая раздача — двойная (×2). Если в ней ещё откроется 6 или туз — ×4.</li>
-  <li>Игра до 41 (вдвоём, 2 на 2, 3 на 3) и до 31 (втроём). Кто первым дошёл — тот козёл.</li>
+  <li>Игра до 12. Если штрафные очки есть у обеих сторон (счёт открыт) — до 24. Кто первым дошёл — тот козёл.</li>
  </ul>
  <div class="row"><button class="btn main" data-act="close">Понятно</button></div>
 </template>
@@ -599,8 +599,8 @@ function refill(w){
  if(mine){msg(`Добор из колоды: +${mine} ${cardsW(mine)}`);sfx('draw')}
  return all>0;
 }
-// играем до 41 (2, 4, 6 игроков) или до 31 (3 игрока)
-const target=()=>NP===3?31:41;
+// до 12, но если очки есть у обеих сторон (счёт открыт) — до 24
+const target=()=>S.score.filter(x=>x>0).length>=2?24:12;
 // спас: вдвоём и втроём — 41 карточное очко, 2 на 2 и 3 на 3 — 31
 const spas=()=>NP<=3?41:31;
 function endRound(){
@@ -634,7 +634,7 @@ function showRound(d){
   h=`<div class="res${good?'':' bad'}"><div class="rt">${good?'РАЗДАЧА ВЗЯТА':'РАЗДАЧА ПРОИГРАНА'}</div><div class="big">${big}</div>
    <p>${lines}${d.mult>1?`<br>(×${d.mult}${d.dbl?': двойная после ничьей':''}${d.open.r==='6'||d.open.r==='A'?`${d.dbl?',':':'} была открыта ${SHOW[d.open.r]||d.open.r}${d.open.s}`:''})`:''}</p>`;
  }
- h+=`<p>Штрафные очки: <b>${order.map(t=>esc(teamName(t,true))+' '+d.score[t]).join(' — ')}</b> · играем до ${d.tg}</p>`;
+ h+=`<p>Штрафные очки: <b>${order.map(t=>esc(teamName(t,true))+' '+d.score[t]).join(' — ')}</b> · играем до ${d.tg}${d.tg===24?' (счёт открыт)':''}</p>`;
  if(d.over){const goats=order.filter(t=>d.score[t]>=d.tg),weGoat=goats.includes(mt);good=!weGoat;
   h=h.replace(/class="res( bad)?"/,'class="res'+(good?'':' bad')+'"')+`<div class="rt">${weGoat?(NP===4||NP===6?'ВЫ — КОЗЛЫ':'ВЫ — КОЗЁЛ'):'ПОБЕДА! '+esc(goats.map(t=>teamName(t,true)).join(', ')).toUpperCase()+' — '+(NP===4||NP===6?'КОЗЛЫ':'КОЗЁЛ')}</div>`}
  h+=NET.mode==='client'?`<p class="credit">Следующую раздачу начнёт хост.</p><div class="row"><button class="btn" data-act="close">Ок</button></div></div>`
