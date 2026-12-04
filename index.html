@@ -285,9 +285,9 @@ body{margin:0;background:#0a0705;color:var(--ink);font:16px/1.45 "PT Sans",syste
  <div class="tbl"><b>Туз</b><span>11 очков</span><b>Десятка</b><span>10</span><b>Король</b><span>4</span><b>Дама</b><span>3</span><b>Валет</b><span>2</span><b>9, 8, 7, 6</b><span>0</span></div>
  <ul>
   <li>Всего 120 очков. 61 и больше — раздача ваша. Втроём раздачу берёт тот, у кого больше всех очков, штраф получают двое остальных.</li>
-  <li><b>Штрафные очки получают проигравшие:</b> набрали 31+ → 1; меньше 31 («без глаз») → 2; ни одной взятки → 3. Умножается на ×2, если открылась 6 или туз.</li>
-  <li>60 : 60 — ничья («яйца»): очки никому, а если в следующей раздаче откроется 6 или туз — ×3.</li>
-  <li>Игра до 12. Но если штрафные очки есть у обеих команд (счёт открыт) — до 24. Кто дошёл — те козлы.</li>
+  <li><b>Штрафные очки получают проигравшие:</b> есть спас (набрали 31+) → 2; нет спаса (меньше 31) → 4; ни одной взятки → 6. Умножается на ×2, если открылась 6 или туз.</li>
+  <li>60 : 60 — ничья: очки никому, следующая раздача — двойная (×2). Если в ней ещё откроется 6 или туз — ×4.</li>
+  <li>Игра до 41 (вдвоём, 2 на 2, 3 на 3) и до 31 (втроём). Кто первым дошёл — тот козёл.</li>
  </ul>
  <div class="row"><button class="btn main" data-act="close">Понятно</button></div>
 </template>
@@ -469,14 +469,14 @@ function newGame(){TW=LVL===3?{smear:1,anchor:1,last:1}:{smear:0,anchor:0,last:0
 function deal(){
  const d=shuffle(SU.flatMap(s=>RK.map(r=>({r,s}))));
  S.stock=d.slice(6*NP);
- // открытая карта: 6 или туз — очки раздачи ×2 (после «яиц» ×3)
+ // открытая карта: 6 или туз — очки раздачи ×2; после ничьей раздача двойная (×2, вместе — ×4)
  S.open=S.stock.length?S.stock[S.stock.length-1]:d[6*NP-1];
- S.mult=(S.open.r==='6'||S.open.r==='A')?(S.eggs?3:2):1;S.eggs=0;S.seen=new Set();
+ S.dbl=!!S.eggs;S.mult=((S.open.r==='6'||S.open.r==='A')?2:1)*(S.eggs?2:1);S.eggs=0;S.seen=new Set();
  if($('#hand').children)$('#hand').innerHTML='';
  S.dealNo=(S.dealNo||0)+1;S.last=null;S.freshBy=rng(NP).map(()=>new Set());S.fresh=S.freshBy[0];Object.assign(S,{hands:rng(NP).map(i=>sortHand(d.slice(i*6,i*6+6))),trick:[],taken:new Array(NT()).fill(0),tricks:new Array(NT()).fill(0),busy:false,win:null,sel:new Set(),dealAnim:true});
  startTrick((S.dealer+1)%NP,true,isSha(S.open)?'♣':S.open.s);
  render();sfx('deal');
- if(S.mult>1)setTimeout(()=>banner(`ОЧКИ ×${S.mult}`,`открыта ${SHOW[S.open.r]||S.open.r}${S.open.s}`),500);
+ if(S.mult>1)setTimeout(()=>banner(`ОЧКИ ×${S.mult}`,S.mult===2&&S.dbl?'после ничьей':`открыта ${SHOW[S.open.r]||S.open.r}${S.open.s}${S.dbl?' + после ничьей':''}`),500);
  later(step,1500);
 }
 // начало взятки: первый круг обязателен для всех, у кого есть карты
@@ -598,17 +598,17 @@ function refill(w){
  if(mine){msg(`Добор из колоды: +${mine} ${cardsW(mine)}`);sfx('draw')}
  return all>0;
 }
-// до 12, но если очки есть у обеих команд (счёт открыт) — до 24
-const target=()=>S.score.filter(x=>x>0).length>=2?24:12;
+// играем до 41 (2, 4, 6 игроков) или до 31 (3 игрока)
+const target=()=>NP===3?31:41;
 function endRound(){
- const T=S.taken,mx=Math.max(...T),top=T.filter(x=>x===mx).length,d={taken:T.slice(),mult:S.mult,open:S.open,np:NP};
+ const T=S.taken,mx=Math.max(...T),top=T.filter(x=>x===mx).length,d={taken:T.slice(),mult:S.mult,dbl:!!S.dbl,open:S.open,np:NP};
  d.egg=NT()===2?T[0]===60:top>1;
  if(d.egg)S.eggs=1;
  else{
   // победитель — у кого больше очков; штраф получают все остальные
   d.w=T.indexOf(mx);d.pen=T.map(()=>0);d.why=T.map(()=>'');
-  T.forEach((x,t)=>{if(t===d.w)return;const g=(S.tricks[t]===0?3:x<31?2:1)*S.mult;d.pen[t]=g;S.score[t]+=g;
-   d.why[t]=S.tricks[t]===0?'не взяли ни одной взятки':x<31?'«без глаз» (меньше 31)':'31 и больше'});
+  T.forEach((x,t)=>{if(t===d.w)return;const g=(S.tricks[t]===0?6:x<31?4:2)*S.mult;d.pen[t]=g;S.score[t]+=g;
+   d.why[t]=S.tricks[t]===0?'не взяли ни одной взятки':x<31?'нет спаса (меньше 31)':'спас есть (31 и больше)'});
  }
  d.score=S.score.slice();d.tg=target();d.over=S.score.some(x=>x>=d.tg);
  S.dealer=(S.dealer+1)%NP;
@@ -624,14 +624,14 @@ function teamName(t,cap){
 function showRound(d){
  const mt=team(ME),order=[mt,...rng(NT()).filter(t=>t!==mt)];let h,good=false;
  const big=order.map(t=>d.taken[t]).join(' : ');
- if(d.egg)h=`<div class="res"><div class="rt">ЯЙЦА</div><div class="big">${big}</div><p>Ничья — очки никому. Если в следующей раздаче откроется 6 или туз, очки будут ×3.</p>`;
+ if(d.egg)h=`<div class="res"><div class="rt">ЯЙЦА</div><div class="big">${big}</div><p>Ничья — очки никому. Следующая раздача двойная (×2), а если откроется 6 или туз — ×4.</p>`;
  else{
   good=d.w===mt;
   const lines=order.filter(t=>d.pen[t]).map(t=>`<b>+${d.pen[t]} ${word(d.pen[t])}</b> ${esc(teamName(t,false))} — ${d.why[t]}`).join('<br>');
   h=`<div class="res${good?'':' bad'}"><div class="rt">${good?'РАЗДАЧА ВЗЯТА':'РАЗДАЧА ПРОИГРАНА'}</div><div class="big">${big}</div>
-   <p>${lines}${d.mult>1?`<br>(×${d.mult}: была открыта ${SHOW[d.open.r]||d.open.r}${d.open.s})`:''}</p>`;
+   <p>${lines}${d.mult>1?`<br>(×${d.mult}${d.dbl?': двойная после ничьей':''}${d.open.r==='6'||d.open.r==='A'?`${d.dbl?',':':'} была открыта ${SHOW[d.open.r]||d.open.r}${d.open.s}`:''})`:''}</p>`;
  }
- h+=`<p>Штрафные очки: <b>${order.map(t=>esc(teamName(t,true))+' '+d.score[t]).join(' — ')}</b> · играем до ${d.tg}${d.tg===24?' (счёт открыт)':''}</p>`;
+ h+=`<p>Штрафные очки: <b>${order.map(t=>esc(teamName(t,true))+' '+d.score[t]).join(' — ')}</b> · играем до ${d.tg}</p>`;
  if(d.over){const goats=order.filter(t=>d.score[t]>=d.tg),weGoat=goats.includes(mt);good=!weGoat;
   h=h.replace(/class="res( bad)?"/,'class="res'+(good?'':' bad')+'"')+`<div class="rt">${weGoat?(NP===4||NP===6?'ВЫ — КОЗЛЫ':'ВЫ — КОЗЁЛ'):'ПОБЕДА! '+esc(goats.map(t=>teamName(t,true)).join(', ')).toUpperCase()+' — '+(NP===4||NP===6?'КОЗЛЫ':'КОЗЁЛ')}</div>`}
  h+=NET.mode==='client'?`<p class="credit">Следующую раздачу начнёт хост.</p><div class="row"><button class="btn" data-act="close">Ок</button></div></div>`
